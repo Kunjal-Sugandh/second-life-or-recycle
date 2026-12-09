@@ -1,0 +1,5 @@
+battery_id,last_cycle,measured_soh,predicted_soh,decision_measured,decision_predicted,first_cycle_below_80,first_cycle_below_60
+B0005,168,66.25396643214678,65.4918285072206,second life,second life,75,
+B0006,168,59.283761639646784,64.62821540585968,recycle,second life,63,160.0
+B0007,168,71.62276360312717,72.81395059366106,second life,second life,86,
+B0018,132,67.05257203202424,68.02240650878966,second life,second life,45,
