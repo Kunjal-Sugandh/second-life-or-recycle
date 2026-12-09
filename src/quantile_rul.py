@@ -11,10 +11,12 @@ Run:  python -m src.quantile_rul
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import mlflow
 import pandas as pd
 from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error
 
+from src.tracking import setup_mlflow
 from src.train_models import load_task_data, rmse
 
 QUANTILES = {"low": 0.1, "median": 0.5, "high": 0.9}
@@ -69,10 +71,24 @@ def plot_rul_band(predictions, battery_id, path):
 
 
 if __name__ == "__main__":
+    setup_mlflow()
     df, features = load_task_data("rul")
-    scores, predictions = quantile_lobo(df, features)
-    scores.to_csv("reports/quantile_scores.csv", index=False)
-    plot_rul_band(predictions, PLOT_BATTERY, "reports/figures/rul_quantile_band.png")
+    with mlflow.start_run(run_name="rul_quantile_gradient_boosting"):
+        scores, predictions = quantile_lobo(df, features)
+        scores.to_csv("reports/quantile_scores.csv", index=False)
+        plot_rul_band(predictions, PLOT_BATTERY, "reports/figures/rul_quantile_band.png")
+
+        mlflow.set_tags({"step": "4_quantile_rul", "target": "rul", "validation": "leave-one-battery-out"})
+        mlflow.log_params({"quantiles": "0.1, 0.5, 0.9", "n_estimators": 300,
+                           "learning_rate": 0.05, "max_depth": 3, "features": ", ".join(features)})
+        for _, row in scores.iterrows():
+            mlflow.log_metric(f"coverage_{row['test_battery']}", row["coverage"])
+            mlflow.log_metric(f"width_{row['test_battery']}", row["mean_width"])
+        mlflow.log_metric("mae_mean", scores["median_mae"].mean())
+        mlflow.log_metric("rmse_mean", scores["median_rmse"].mean())
+        mlflow.log_metric("coverage_mean", scores["coverage"].mean())
+        mlflow.log_metric("width_mean", scores["mean_width"].mean())
+        mlflow.log_artifact("reports/figures/rul_quantile_band.png")
 
     print(scores.round(1).to_string(index=False))
     print("\nMean:", scores.drop(columns="test_battery").mean().round(1).to_dict())

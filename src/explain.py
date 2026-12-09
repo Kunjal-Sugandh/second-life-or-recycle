@@ -9,9 +9,11 @@ Run:  python -m src.explain
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import mlflow
 import pandas as pd
 from sklearn.inspection import permutation_importance
 
+from src.tracking import setup_mlflow
 from src.train_models import load_task_data, make_model
 
 # Best models from step 3 (lowest mean MAE): random forest for SOH, gradient boosting for RUL
@@ -56,3 +58,14 @@ if __name__ == "__main__":
         table.to_csv(f"reports/permutation_importance_{target}.csv", index=False)
         print(f"\n{target.upper()}:")
         print(table.round(3).to_string(index=False))
+
+    setup_mlflow()
+    with mlflow.start_run(run_name="permutation_importance"):
+        mlflow.set_tag("step", "6_explain")
+        mlflow.log_params({"test_battery": TEST_BATTERY, "soh_model": BEST_MODELS["soh"],
+                           "rul_model": BEST_MODELS["rul"], "n_repeats": 20})
+        for target, table in tables.items():
+            for _, row in table.iterrows():
+                mlflow.log_metric(f"{target}_importance_{row['feature']}", row["mae_increase"])
+            mlflow.log_artifact(f"reports/permutation_importance_{target}.csv")
+        mlflow.log_artifact("reports/figures/permutation_importance.png")

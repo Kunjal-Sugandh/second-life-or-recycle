@@ -13,8 +13,11 @@ Run:  python -m src.anomaly
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import mlflow
 import pandas as pd
 from sklearn.ensemble import IsolationForest
+
+from src.tracking import setup_mlflow
 
 FEATURES_FILE = "data/processed/features.csv"
 AGEING_FEATURES = ["capacity_change", "rolling_slope", "drop_vs_trend"]
@@ -78,3 +81,14 @@ if __name__ == "__main__":
     print(f"\nOutliers: {len(flagged)} of {len(df)} cycles  "
           f"(fast ageing: {df['fast_ageing'].sum()}, regeneration jumps: {df['regeneration'].sum()})")
     print(df.groupby("battery_id")["fast_ageing"].sum())
+
+    setup_mlflow()
+    with mlflow.start_run(run_name="isolation_forest"):
+        mlflow.set_tag("step", "5_anomaly")
+        mlflow.log_params({"n_estimators": 300, "contamination": CONTAMINATION,
+                           "features": ", ".join(AGEING_FEATURES)})
+        mlflow.log_metric("outliers", len(flagged))
+        mlflow.log_metric("fast_ageing_cycles", int(df["fast_ageing"].sum()))
+        mlflow.log_metric("regeneration_cycles", int(df["regeneration"].sum()))
+        mlflow.log_artifact("reports/figures/anomalies.png")
+        mlflow.log_artifact("reports/anomalies.csv")

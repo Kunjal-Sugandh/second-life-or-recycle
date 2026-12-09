@@ -13,7 +13,10 @@ import pandas as pd
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 
+import mlflow
+
 from src.features import RUL_FEATURES, SOH_FEATURES
+from src.tracking import log_model_params, setup_mlflow
 
 FEATURES_FILE = "data/processed/features.csv"
 PLOT_BATTERY = "B0005"  # battery shown in the predicted-vs-actual plot
@@ -90,19 +93,37 @@ def run_all():
     for target in ["soh", "rul"]:
         df, features = load_task_data(target)
         for model_name in ["random_forest", "gradient_boosting"]:
-            scores, predictions = leave_one_battery_out(df, features, target, model_name)
+            # One MLflow run per (target, model): settings, scores per battery and the mean
+            with mlflow.start_run(run_name=f"{target}_{model_name}"):
+                scores, predictions = leave_one_battery_out(df, features, target, model_name)
+                mlflow.set_tags({"step": "3_train_models", "target": target, "validation": "leave-one-battery-out"})
+                mlflow.log_param("features", ", ".join(features))
+                log_model_params(make_model(model_name))
+                for _, row in scores.iterrows():
+                    mlflow.log_metric(f"mae_{row['test_battery']}", row["mae"])
+                    mlflow.log_metric(f"rmse_{row['test_battery']}", row["rmse"])
+                mlflow.log_metric("mae_mean", scores["mae"].mean())
+                mlflow.log_metric("rmse_mean", scores["rmse"].mean())
             all_scores.append(scores)
             all_predictions.append(predictions)
     return pd.concat(all_scores), pd.concat(all_predictions)
 
 
 if __name__ == "__main__":
+    setup_mlflow()
     scores, predictions = run_all()
     scores.to_csv("reports/lobo_scores.csv", index=False)
     predictions.to_csv("reports/lobo_predictions.csv", index=False)
 
     for target in ["soh", "rul"]:
         plot_predictions(predictions, target, PLOT_BATTERY, f"reports/figures/{target}_predicted_vs_actual.png")
+
+    # A summary run that keeps the plots and the full score table
+    with mlflow.start_run(run_name="step3_summary"):
+        mlflow.set_tag("step", "3_train_models")
+        mlflow.log_artifact("reports/lobo_scores.csv")
+        mlflow.log_artifact("reports/figures/soh_predicted_vs_actual.png")
+        mlflow.log_artifact("reports/figures/rul_predicted_vs_actual.png")
 
     print(scores.round(2).to_string(index=False))
     print("\nMean over test batteries:")
