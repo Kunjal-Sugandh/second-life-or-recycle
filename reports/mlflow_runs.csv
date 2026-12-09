@@ -7,3 +7,4 @@ step3_summary,3_train_models,,,,,
 rul_quantile_gradient_boosting,4_quantile_rul,9.9,11.09,28.91,8.34,
 isolation_forest,5_anomaly,,,,,19.0
 permutation_importance,6_explain,,,,,
+soh_lstm,9_lstm,1.1,1.35,,,
