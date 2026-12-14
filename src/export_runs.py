@@ -12,7 +12,8 @@ if __name__ == "__main__":
     # Keep only the latest run of each name, and the most useful columns
     runs = runs.drop_duplicates("tags.mlflow.runName", keep="last")
     columns = ["tags.mlflow.runName", "tags.step", "metrics.mae_mean", "metrics.rmse_mean",
-               "metrics.coverage_mean", "metrics.width_mean", "metrics.outliers"]
+               "metrics.coverage_mean", "metrics.coverage_calibrated_mean", "metrics.width_calibrated_mean",
+               "metrics.outliers"]
     table = runs[[c for c in columns if c in runs.columns]]
     table.columns = [c.split(".")[-1] for c in table.columns]
     table.round(2).to_csv("reports/mlflow_runs.csv", index=False)

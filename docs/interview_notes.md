@@ -29,9 +29,12 @@ have seen in training.
 ## Step 4 — Uncertainty
 A single RUL number is not enough for a real decision, so I trained three gradient boosting models with quantile loss:
 the 10 %, 50 % and 90 % quantiles. The band between the 10 % and 90 % predictions should contain the true RUL 80 % of
-the time. On new batteries it only did so 29 % of the time, so the intervals are too narrow. The reason is that the real
-uncertainty comes from differences between batteries, and with only two training batteries the model cannot learn that.
-I would fix it with calibration, for example conformal prediction.
+the time. On new batteries it only did so 29 % of the time, so the intervals were too narrow. The reason is that the real
+uncertainty comes from differences between batteries, which the model cannot learn from two training batteries.
+I fixed it with conformal calibration: inside the training data I hold out one battery at a time, measure how far the
+truth falls outside the band, and widen the band by the 80th percentile of those misses. The test battery is never
+used for this. Average coverage went from 29 % to 79.9 %, right at the target, but the band is wider (about 40 cycles),
+which is the honest price of knowing so little about battery-to-battery differences.
 
 ## Step 5 — Anomaly detection
 I described how fast each battery ages per cycle: the capacity change, a rolling slope and the drop versus the recent
@@ -65,6 +68,6 @@ careful scaling, tree models do not.
 
 ## Limitations I would mention
 Only four batteries from one lab, constant temperature and constant current. SOH is easier here than in real life
-because a full constant-current discharge almost measures capacity directly. RUL for B0007 is censored, and the uncertainty
-bands are not calibrated yet. With more batteries (e.g. other NASA groups or the Stanford/MIT data set) I would expect
+because a full constant-current discharge almost measures capacity directly. RUL for B0007 is censored, and the calibrated
+uncertainty band is still uneven per battery. With more batteries (e.g. other NASA groups or the Stanford/MIT data set) I would expect
 better RUL and better-calibrated intervals.

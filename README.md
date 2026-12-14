@@ -30,7 +30,7 @@ data/raw/B00xx.mat ──► load_data.py ──► features.py ──► data/p
 | 1 | `src/load_data.py` | load the discharge cycles of a battery |
 | 2 | `src/features.py` | per-cycle features, SOH and RUL labels |
 | 3 | `src/train_models.py` | Random Forest and Gradient Boosting, leave-one-battery-out |
-| 4 | `src/quantile_rul.py` | RUL with a low / high range (quantile regression) |
+| 4 | `src/quantile_rul.py` | RUL with a low / high range (quantile regression + conformal calibration) |
 | 5 | `src/anomaly.py` | Isolation Forest flags unusually fast ageing |
 | 6 | `src/explain.py` | permutation feature importance |
 | 7 | `src/decision.py` | keep / second life / recycle |
@@ -99,20 +99,25 @@ is under-estimated.
 ![SOH predicted vs actual](reports/figures/soh_predicted_vs_actual.png)
 ![RUL predicted vs actual](reports/figures/rul_predicted_vs_actual.png)
 
-### RUL with uncertainty (step 4, quantile regression)
+### RUL with uncertainty (step 4, quantile regression + conformal calibration)
 
-| test battery | median MAE | median RMSE | coverage of q10–q90 band | mean band width |
-|---|---|---|---|---|
-| B0005 | 14.1 | 15.3 | 19.2 % | 7.4 cycles |
-| B0006 | 6.3 | 7.5 | 54.1 % | 13.5 cycles |
-| B0018 | 9.3 | 10.5 | 13.4 % | 4.1 cycles |
-| **mean** | **9.9** | **11.1** | **28.9 %** | **8.3 cycles** |
+| test battery | median MAE | raw q10–q90 coverage | raw width | **calibrated coverage** | **calibrated width** |
+|---|---|---|---|---|---|
+| B0005 | 14.1 | 19.2 % | 7.4 cycles | 58.4 % | 34.0 cycles |
+| B0006 | 6.3 | 54.1 % | 13.5 cycles | 100.0 % | 55.0 cycles |
+| B0018 | 9.3 | 13.4 % | 4.1 cycles | 81.4 % | 32.0 cycles |
+| **mean** | **9.9** (RMSE 11.1) | **28.9 %** | **8.3 cycles** | **79.9 %** | **40.3 cycles** |
 
-A q10–q90 band *should* contain the true RUL 80 % of the time. It only does 29 % of the time: **the intervals are
-far too narrow**. The quantile models learn the small cycle-to-cycle noise *inside* the training batteries, but the
-real uncertainty is the difference *between* batteries, and with only 2 training batteries per fold the model never
-sees enough of that. An honest result — and a good reason to recalibrate the band (e.g. conformal prediction) before
-trusting it.
+A q10–q90 band *should* contain the true RUL 80 % of the time. The raw quantile band only does so 29 % of the time:
+**it is far too narrow**. The quantile models learn the small cycle-to-cycle noise *inside* the training batteries,
+but the real uncertainty is the difference *between* batteries.
+
+**Fix: conformalized quantile regression (CQR).** Inside each training fold, I hold out one training battery at a
+time, measure how far its true RUL falls outside the predicted band, and take the 80th percentile of those distances
+as a safety margin (17 cycles on average). The band on the test battery is widened by that margin. The test battery is
+never used for calibration. Result: **mean coverage 79.9 %**, right at the 80 % target, at the price of a wider band
+(40 instead of 8 cycles). Per battery it is still uneven (58 % for B0005, which lives longer than both training
+batteries, 100 % for B0006): with only 2 training batteries per fold, the margin itself is uncertain.
 
 ![RUL band](reports/figures/rul_quantile_band.png)
 
@@ -189,7 +194,7 @@ Every run logs its parameters, per-battery metrics and plots to MLflow. Summary 
 | soh_gradient_boosting | 3 | 1.31 | 1.52 | | |
 | rul_random_forest | 3 | 11.60 | 13.14 | | |
 | rul_gradient_boosting | 3 | 11.03 | 12.15 | | |
-| rul_quantile_gradient_boosting | 4 | 9.90 | 11.09 | 28.9 % | |
+| rul_quantile_gradient_boosting | 4 | 9.90 | 11.09 | 28.9 % raw → 79.9 % calibrated | |
 | isolation_forest | 5 | | | | 19 |
 | soh_lstm | 9 | 1.10 | 1.35 | | |
 
@@ -205,7 +210,7 @@ python -m src.explore_data     # step 0: look at the raw data
 python -m src.load_data        # step 1
 python -m src.features         # step 2 -> data/processed/features.csv
 python -m src.train_models     # step 3
-python -m src.quantile_rul     # step 4
+python -m src.quantile_rul     # step 4 (takes ~1 minute)
 python -m src.anomaly          # step 5
 python -m src.explain          # step 6
 python -m src.decision         # step 7 (needs step 3)
@@ -228,7 +233,8 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db   # open http://127.0.0.1:5000
   direct measurement of SOH. In real life a full discharge is rarely available.
 - **Tree models cannot extrapolate:** RUL is under-estimated for a battery that lives longer than the training
   batteries, and SOH below the training range (B0006 < 60 %) is over-estimated.
-- **Quantile intervals are badly calibrated** (29 % instead of 80 % coverage).
+- **Raw quantile intervals are badly calibrated** (29 % instead of 80 % coverage). Conformal calibration fixes the
+  average (79.9 %), but per battery coverage still ranges from 58 % to 100 %, and the band becomes ~40 cycles wide.
 - **Capacity regeneration** after rest periods makes the curves jumpy, which affects RUL labels and anomaly flags.
 - The data comes from a GitHub mirror because the official NASA link was unavailable.
 
