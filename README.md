@@ -4,7 +4,23 @@ Predicting the **state of health (SOH)** and **remaining useful life (RUL)** of 
 from the NASA battery ageing data, and deciding whether an aged battery should be **kept**,
 given a **second life** (e.g. home or grid storage) or **recycled**.
 
-![Capacity fade](reports/figures/capacity_fade.png)
+## Key results
+
+All models are tested on a battery they have **never seen** (leave-one-battery-out).
+
+| | Result |
+|---|---|
+| **State of health** (Random Forest) | within **1.2 %-points** MAE (RMSE 1.37) |
+| **Remaining useful life** (Gradient Boosting) | within **~11 cycles** MAE (RMSE 12.2) |
+| **RUL uncertainty range** | conformal calibration: coverage **29 % → 79.9 %** (target 80 %) |
+| **Abnormal ageing** (Isolation Forest) | 9 fast-ageing cycles + 10 capacity-regeneration jumps flagged |
+| **Decision** | B0005, B0007, B0018 → second life · B0006 → recycle (59.3 % SOH) |
+| **Model vs. measurement** | predicted SOH gives the same keep / second life / recycle decision in **95.8 %** of cycles |
+| **LSTM vs. Random Forest** | about equal (MAE 1.10 vs 1.13): the simpler model is enough for 4 batteries |
+
+**Tools:** Python · pandas · NumPy · SciPy · scikit-learn · PyTorch · MLflow · Matplotlib
+
+![Decision zones](reports/figures/decision_zones.png)
 
 ## Why this matters
 
@@ -58,6 +74,8 @@ The mirrored files are the original MATLAB files created by NASA in October 2008
 | B0006 | 168 | 101.8 % | 59.3 % | 109 |
 | B0007 | 168 | 94.6 % | 71.6 % | never reached |
 | B0018 | 132 | 92.8 % | 67.1 % | 97 |
+
+![Capacity fade](reports/figures/capacity_fade.png)
 
 ## Method
 
