@@ -11,7 +11,8 @@ All models are tested on a battery they have **never seen** (leave-one-battery-o
 | | Result |
 |---|---|
 | **State of health** (Random Forest) | within **1.2 %-points** MAE (RMSE 1.37) |
-| **Remaining useful life** (Gradient Boosting) | within **~11 cycles** MAE (RMSE 12.2) |
+| **Remaining useful life** (Gradient Boosting) | within **~11 cycles** MAE (RMSE 12.2), simple baseline: 14 |
+| **Simple baseline for SOH** | current x discharge time, without any model: **1.0 %-points** MAE, so at constant current ML is not needed for SOH |
 | **RUL uncertainty range** | conformal calibration: coverage **29 % → 79.9 %** (target 80 %) |
 | **Abnormal ageing** (Isolation Forest) | 9 fast-ageing cycles + 10 capacity-regeneration jumps flagged |
 | **Decision** | B0005, B0007, B0018 → second life · B0006 → recycle (59.3 % SOH) |
@@ -46,14 +47,13 @@ data/raw/B00xx.mat ──► load_data.py ──► features.py ──► data/p
 | 1 | `src/load_data.py` | load the discharge cycles of a battery |
 | 2 | `src/features.py` | per-cycle features, SOH and RUL labels |
 | 3 | `src/train_models.py` | Random Forest and Gradient Boosting, leave-one-battery-out |
+| 3b | `src/baselines.py` | simple baselines without machine learning |
 | 4 | `src/quantile_rul.py` | RUL with a low / high range (quantile regression + conformal calibration) |
 | 5 | `src/anomaly.py` | Isolation Forest flags unusually fast ageing |
 | 6 | `src/explain.py` | permutation feature importance |
 | 7 | `src/decision.py` | keep / second life / recycle |
 | 8 | `src/tracking.py`, `src/export_runs.py` | MLflow experiment tracking |
 | 9 | `src/lstm_model.py` | small PyTorch LSTM compared with the random forest |
-
-Plain-English explanations of every step: [`docs/interview_notes.md`](docs/interview_notes.md).
 
 ## Data
 
@@ -107,6 +107,19 @@ All numbers below come from running the scripts (`reports/*.csv`, MLflow runs in
 | SOH (%-points) | Gradient Boosting | 0.61 | 2.41 | 1.24 | 0.99 | 1.31 | 1.52 |
 | RUL (cycles) | Random Forest | 13.12 | 9.89 | – | 11.78 | 11.60 | 13.14 |
 | RUL (cycles) | Gradient Boosting | 14.71 | 6.10 | – | 12.27 | **11.03** | **12.15** |
+
+**Compared with simple baselines** (`src/baselines.py`):
+
+| target | baseline | B0005 | B0006 | B0007 | B0018 | **mean MAE** | best model |
+|---|---|---|---|---|---|---|---|
+| SOH (%-points) | average current x discharge duration | 0.46 | 1.02 | 1.40 | 0.95 | **0.96** | 1.18 |
+| RUL (cycles) | average life of the other batteries minus the current cycle | 19.98 | 2.00 | – | 20.00 | **13.99** | 11.03 |
+
+- **SOH:** the physics formula is slightly *better* than the machine learning models. In this lab test every cycle is a
+  full discharge at constant current, so capacity can be calculated directly. A model would only become useful with
+  partial or irregular discharges, which this data set does not have.
+- **RUL:** the model is about 3 cycles better than the baseline on average, but not for every battery (B0006 is worse).
+  With only 3 batteries this is a small advantage.
 
 (Per-battery numbers are MAE.) SOH is predicted within about 1 %-point on unseen batteries. B0006 is the hardest:
 it starts above 100 % SOH and ends below 60 %, outside what the other batteries show.
@@ -228,6 +241,7 @@ python -m src.explore_data     # step 0: look at the raw data
 python -m src.load_data        # step 1
 python -m src.features         # step 2 -> data/processed/features.csv
 python -m src.train_models     # step 3
+python -m src.baselines        # step 3b
 python -m src.quantile_rul     # step 4 (takes ~1 minute)
 python -m src.anomaly          # step 5
 python -m src.explain          # step 6
@@ -248,7 +262,7 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db   # open http://127.0.0.1:5000
   difference between batteries.
 - **B0007 is right-censored for RUL:** it never reached 1.4 Ah, so it is left out of the RUL models.
 - **SOH is "easy" here:** at constant current, capacity ≈ current × discharge time, so discharge duration is almost a
-  direct measurement of SOH. In real life a full discharge is rarely available.
+  direct measurement of SOH, and a simple formula does as well as the models. In real life a full discharge is rarely available.
 - **Tree models cannot extrapolate:** RUL is under-estimated for a battery that lives longer than the training
   batteries, and SOH below the training range (B0006 < 60 %) is over-estimated.
 - **Raw quantile intervals are badly calibrated** (29 % instead of 80 % coverage). Conformal calibration fixes the
