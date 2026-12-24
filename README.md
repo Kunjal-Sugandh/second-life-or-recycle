@@ -6,6 +6,9 @@ given a **second life** (e.g. home or grid storage) or **recycled**.
 
 ## Key results
 
+> **Please read first:** the data has only **4 batteries** (3 for remaining life). The results show that the method works
+> on this data set. They do not prove that it works for batteries in general.
+
 All models are tested on a battery they have **never seen** (leave-one-battery-out).
 
 | | Result |
@@ -16,7 +19,7 @@ All models are tested on a battery they have **never seen** (leave-one-battery-o
 | **RUL uncertainty range** | conformal calibration: coverage **29 % → 79.9 %** (target 80 %) |
 | **Abnormal ageing** (Isolation Forest) | 9 fast-ageing cycles + 10 capacity-regeneration jumps flagged |
 | **Decision** | B0005, B0007, B0018 → second life · B0006 → recycle (59.3 % SOH) |
-| **Model vs. measurement** | predicted SOH gives the same keep / second life / recycle decision in **95.8 %** of cycles |
+| **Model vs. measurement** | predicted SOH gives the same decision in **95.8 % of cycles** (not batteries). At the end of the test, 3 of 4 batteries get the right decision |
 | **LSTM vs. Random Forest** | about equal (MAE 1.10 vs 1.13): the simpler model is enough for 4 batteries |
 
 **Tools:** Python · pandas · NumPy · SciPy · scikit-learn · PyTorch · MLflow · Matplotlib
@@ -28,72 +31,6 @@ All models are tested on a battery they have **never seen** (leave-one-battery-o
 An electric-car battery is usually retired when it has lost about 20 % of its capacity, but it can
 still store a lot of energy. Knowing *how healthy* a battery is, and *how long* it will last, decides
 whether it is reused in a less demanding job or sent to recycling.
-
-## How it works
-
-```
-data/raw/B00xx.mat ──► load_data.py ──► features.py ──► data/processed/features.csv  (1 row per discharge cycle)
-                                                         │
-          ┌──────────────────────────────┬───────────────┼────────────────┬──────────────┬──────────────┐
-   train_models.py               quantile_rul.py     anomaly.py        explain.py      decision.py    lstm_model.py
-   RF + GB, SOH & RUL            RUL low/median/high  Isolation Forest  permutation     keep / 2nd     PyTorch LSTM
-   leave-one-battery-out         (q10 / q50 / q90)    fast ageing       importance      life / recycle vs. forest
-          └──────────── all model runs logged with MLflow (tracking.py, export_runs.py) ─────────────┘
-```
-
-| Step | File | What it does |
-|---|---|---|
-| 0 | `scripts/download_data.sh`, `src/explore_data.py` | download the data, look inside the `.mat` files |
-| 1 | `src/load_data.py` | load the discharge cycles of a battery |
-| 2 | `src/features.py` | per-cycle features, SOH and RUL labels |
-| 3 | `src/train_models.py` | Random Forest and Gradient Boosting, leave-one-battery-out |
-| 3b | `src/baselines.py` | simple baselines without machine learning |
-| 4 | `src/quantile_rul.py` | RUL with a low / high range (quantile regression + conformal calibration) |
-| 5 | `src/anomaly.py` | Isolation Forest flags unusually fast ageing |
-| 6 | `src/explain.py` | permutation feature importance |
-| 7 | `src/decision.py` | keep / second life / recycle |
-| 8 | `src/tracking.py`, `src/export_runs.py` | MLflow experiment tracking |
-| 9 | `src/lstm_model.py` | small PyTorch LSTM compared with the random forest |
-
-## Data
-
-NASA Ames Prognostics Center of Excellence, *Battery Data Set* (B. Saha and K. Goebel, 2007).
-I use batteries **B0005, B0006, B0007 and B0018**: 18650 Li-ion cells, rated **2.0 Ah**, cycled at 24 °C.
-Charge: 1.5 A constant current to 4.2 V, then constant voltage. Discharge: 2 A constant current
-until 2.7 / 2.5 / 2.2 / 2.5 V. The data structure is explained in [`docs/data_structure.md`](docs/data_structure.md).
-
-**Source used:** the official NASA download (`https://phm-datasets.s3.amazonaws.com/NASA/5.+Battery+Data+Set.zip`,
-linked from the [NASA PCoE data set repository](https://www.nasa.gov/intelligent-systems-division/discovery-and-systems-health/pcoe/pcoe-data-set-repository/))
-returned *403 Access Denied* in December 2026. `scripts/download_data.sh` tries it first and then falls back to a GitHub
-mirror of the original files ([XiuzeZhou/RUL](https://github.com/XiuzeZhou/RUL), `datasets/NASA/`).
-The mirrored files are the original MATLAB files created by NASA in October 2008.
-
-| battery | discharge cycles | first SOH | last SOH | end of life (< 1.4 Ah) at cycle |
-|---|---|---|---|---|
-| B0005 | 168 | 92.8 % | 66.3 % | 125 |
-| B0006 | 168 | 101.8 % | 59.3 % | 109 |
-| B0007 | 168 | 94.6 % | 71.6 % | never reached |
-| B0018 | 132 | 92.8 % | 67.1 % | 97 |
-
-![Capacity fade](reports/figures/capacity_fade.png)
-
-## Method
-
-**Features (one row per discharge cycle):** cycle number, *voltage drop time* (seconds until the voltage
-falls below 3.2 V — defined for every cycle of all four batteries), discharge duration, max temperature,
-time of max temperature, average current and average voltage under load.
-
-**Labels:**
-- **SOH** = capacity / 2.0 Ah × 100 %.
-- **RUL** = cycles left until capacity first drops below **1.4 Ah** (NASA's end of life, 70 % SOH).
-  Cycles after end of life have no RUL label. B0007 never reaches 1.4 Ah, so it is **only used for SOH**.
-
-**No leakage:** capacity and SOH are never inputs when predicting SOH. For RUL, today's SOH *is* an input,
-because you can measure it before you predict the future.
-
-**Validation: leave-one-battery-out (LOBO).** Train on all batteries except one, test on the battery the
-model has never seen, repeat for every battery. A random split would put neighbouring cycles of the same
-battery in train and test and give far too optimistic scores.
 
 ## Results
 
@@ -152,7 +89,35 @@ batteries, 100 % for B0006): with only 2 training batteries per fold, the margin
 
 ![RUL band](reports/figures/rul_quantile_band.png)
 
-### Unusually fast ageing (step 5, Isolation Forest)
+### Keep, second life or recycle? (step 7)
+
+| battery | last cycle | measured SOH | predicted SOH (held out) | decision (measured) | decision (predicted) |
+|---|---|---|---|---|---|
+| B0005 | 168 | 66.3 % | 65.5 % | second life | second life |
+| B0006 | 168 | 59.3 % | 64.6 % | **recycle** | second life |
+| B0007 | 168 | 71.6 % | 72.8 % | second life | second life |
+| B0018 | 132 | 67.1 % | 68.0 % | second life | second life |
+
+**What 95.8 % means.** It counts *cycles*: in 609 of 636 cycles, predicted and measured SOH give the same decision.
+Cycles of one battery are very similar to each other, so these are not 636 independent tests. There are really only
+4 test cases, one per battery, and the final decision is right for **3 of 4**.
+
+**Why B0006 is wrong.** B0006 is the only battery that falls below 60 % (from cycle 160). When it is the test battery, the
+model has only seen the other three, and none of them went below 64 %. A random forest averages values from its training
+data, so it cannot predict lower than that: it says about 65 % when the truth is 58 – 60 %. This means the model caught
+**none of the 9 "recycle" cycles**. That is the most important class for safety, so in practice I would not use this model
+for the recycle decision without more weak batteries in the training data.
+
+**Why 80 % and 60 %?**
+- **80 %** is the common end-of-first-life point for EV / automotive batteries (and many warranties): below it the
+  range loss becomes noticeable, but the battery is still useful where weight and space matter less.
+- **60 %** is a common lower bound for **stationary second-life storage**. Below it the usable energy is small, internal
+  resistance and heat go up, ageing often speeds up and safety risks grow, so recycling the materials is the better choice.
+
+![Decision zones](reports/figures/decision_zones.png)
+
+<details>
+<summary><b>Unusually fast ageing (step 5, Isolation Forest)</b> (click to open)</summary>
 
 Features: capacity change vs. the previous cycle, 5-cycle rolling slope, and drop vs. the recent average.
 With `contamination=0.03`, **19 of 632 cycles** are outliers: **9 fast-ageing cycles** (7 in B0006, 2 in B0018)
@@ -162,7 +127,10 @@ again; B0006 also has genuinely steep fade early on (cycles 21–25).
 
 ![Anomalies](reports/figures/anomalies.png)
 
-### What drives the predictions (step 6, permutation importance on held-out B0005)
+</details>
+
+<details>
+<summary><b>What drives the predictions (step 6, permutation importance)</b> (click to open)</summary>
 
 | SOH (Random Forest) | MAE increase | RUL (Gradient Boosting) | MAE increase |
 |---|---|---|---|
@@ -176,28 +144,10 @@ capacity ≈ current × time at constant current. RUL depends mostly on the cycl
 
 ![Permutation importance](reports/figures/permutation_importance.png)
 
-### Keep, second life or recycle? (step 7)
+</details>
 
-| battery | last cycle | measured SOH | predicted SOH (held out) | decision (measured) | decision (predicted) |
-|---|---|---|---|---|---|
-| B0005 | 168 | 66.3 % | 65.5 % | second life | second life |
-| B0006 | 168 | 59.3 % | 64.6 % | **recycle** | second life |
-| B0007 | 168 | 71.6 % | 72.8 % | second life | second life |
-| B0018 | 132 | 67.1 % | 68.0 % | second life | second life |
-
-Over all 636 cycles, the predicted SOH gives the same decision as the measured SOH in **95.8 %** of cycles.
-The one wrong final decision is B0006: it fell below 60 % only at cycle 160, and the model has never seen a battery
-that weak, so it predicts ~65 %.
-
-**Why 80 % and 60 %?**
-- **80 %** is the common end-of-first-life point for EV / automotive batteries (and many warranties): below it the
-  range loss becomes noticeable, but the battery is still useful where weight and space matter less.
-- **60 %** is a common lower bound for **stationary second-life storage**. Below it the usable energy is small, internal
-  resistance and heat go up, ageing often speeds up and safety risks grow, so recycling the materials is the better choice.
-
-![Decision zones](reports/figures/decision_zones.png)
-
-### LSTM vs. Random Forest (step 9, SOH, same LOBO split, cycles 10+)
+<details>
+<summary><b>LSTM vs. Random Forest (step 9)</b> (click to open)</summary>
 
 | test battery | LSTM MAE | Random Forest MAE | LSTM RMSE | Random Forest RMSE |
 |---|---|---|---|---|
@@ -214,20 +164,99 @@ but slightly different per battery, so after scaling B0007 was ~13 standard devi
 Removing that feature fixed it. (Honest note: I found this by looking at the test battery's result, so the LSTM
 number is slightly optimistic.)
 
-### Experiment tracking (step 8)
+</details>
 
-Every run logs its parameters, per-battery metrics and plots to MLflow. Summary of the latest runs
-(`reports/mlflow_runs.csv`):
+Every run is logged with MLflow; the summary is in `reports/mlflow_runs.csv`.
 
-| run | step | mean MAE | mean RMSE | coverage | outliers |
-|---|---|---|---|---|---|
-| soh_random_forest | 3 | 1.18 | 1.37 | | |
-| soh_gradient_boosting | 3 | 1.31 | 1.52 | | |
-| rul_random_forest | 3 | 11.60 | 13.14 | | |
-| rul_gradient_boosting | 3 | 11.03 | 12.15 | | |
-| rul_quantile_gradient_boosting | 4 | 9.90 | 11.09 | 28.9 % raw → 79.9 % calibrated | |
-| isolation_forest | 5 | | | | 19 |
-| soh_lstm | 9 | 1.10 | 1.35 | | |
+## Limitations
+
+- **Only 4 batteries** (3 for RUL). Leave-one-battery-out means training on 2–3 batteries, so every score has
+  large uncertainty, and the models cannot learn much about battery-to-battery differences.
+- **Lab conditions:** constant 24 °C, constant 2 A discharge, full charge every cycle. Real EV use has varying
+  temperature, current and depth of discharge, so these models will not transfer directly.
+- **Same cell type** and the same test rig; the per-battery cut-off voltages (2.7 / 2.5 / 2.2 / 2.5 V) are the main
+  difference between batteries.
+- **B0007 is right-censored for RUL:** it never reached 1.4 Ah, so it is left out of the RUL models.
+- **SOH is "easy" here:** at constant current, capacity ≈ current × discharge time, so discharge duration is almost a
+  direct measurement of SOH, and a simple formula does as well as the models. In real life a full discharge is rarely available.
+- **Tree models cannot extrapolate:** RUL is under-estimated for a battery that lives longer than the training
+  batteries, and SOH below the training range (B0006 < 60 %) is over-estimated.
+- **Raw quantile intervals are badly calibrated** (29 % instead of 80 % coverage). Conformal calibration fixes the
+  average (79.9 %), but per battery coverage still ranges from 58 % to 100 %, and the band becomes ~40 cycles wide.
+- **Capacity regeneration** after rest periods makes the curves jumpy, which affects RUL labels and anomaly flags.
+- The data comes from a GitHub mirror because the official NASA link was unavailable.
+
+## Method
+
+**Features (one row per discharge cycle):** cycle number, *voltage drop time* (seconds until the voltage
+falls below 3.2 V — defined for every cycle of all four batteries), discharge duration, max temperature,
+time of max temperature, average current and average voltage under load.
+
+**Labels:**
+- **SOH** = capacity / 2.0 Ah × 100 %.
+- **RUL** = cycles left until capacity first drops below **1.4 Ah** (NASA's end of life, 70 % SOH).
+  Cycles after end of life have no RUL label. B0007 never reaches 1.4 Ah, so it is **only used for SOH**.
+
+**No leakage:** capacity and SOH are never inputs when predicting SOH. For RUL, today's SOH *is* an input,
+because you can measure it before you predict the future.
+
+**Validation: leave-one-battery-out (LOBO).** Train on all batteries except one, test on the battery the
+model has never seen, repeat for every battery. A random split would put neighbouring cycles of the same
+battery in train and test and give far too optimistic scores.
+
+<details>
+<summary><b>How it works: pipeline and files</b> (click to open)</summary>
+
+```
+data/raw/B00xx.mat ──► load_data.py ──► features.py ──► data/processed/features.csv  (1 row per discharge cycle)
+                                                         │
+          ┌──────────────────────────────┬───────────────┼────────────────┬──────────────┬──────────────┐
+   train_models.py               quantile_rul.py     anomaly.py        explain.py      decision.py    lstm_model.py
+   RF + GB, SOH & RUL            RUL low/median/high  Isolation Forest  permutation     keep / 2nd     PyTorch LSTM
+   leave-one-battery-out         (q10 / q50 / q90)    fast ageing       importance      life / recycle vs. forest
+          └──────────── all model runs logged with MLflow (tracking.py, export_runs.py) ─────────────┘
+```
+
+| Step | File | What it does |
+|---|---|---|
+| 0 | `scripts/download_data.sh`, `src/explore_data.py` | download the data, look inside the `.mat` files |
+| 1 | `src/load_data.py` | load the discharge cycles of a battery |
+| 2 | `src/features.py` | per-cycle features, SOH and RUL labels |
+| 3 | `src/train_models.py` | Random Forest and Gradient Boosting, leave-one-battery-out |
+| 3b | `src/baselines.py` | simple baselines without machine learning |
+| 4 | `src/quantile_rul.py` | RUL with a low / high range (quantile regression + conformal calibration) |
+| 5 | `src/anomaly.py` | Isolation Forest flags unusually fast ageing |
+| 6 | `src/explain.py` | permutation feature importance |
+| 7 | `src/decision.py` | keep / second life / recycle |
+| 8 | `src/tracking.py`, `src/export_runs.py` | MLflow experiment tracking |
+| 9 | `src/lstm_model.py` | small PyTorch LSTM compared with the random forest |
+
+</details>
+
+<details>
+<summary><b>Data and source</b> (click to open)</summary>
+
+NASA Ames Prognostics Center of Excellence, *Battery Data Set* (B. Saha and K. Goebel, 2007).
+I use batteries **B0005, B0006, B0007 and B0018**: 18650 Li-ion cells, rated **2.0 Ah**, cycled at 24 °C.
+Charge: 1.5 A constant current to 4.2 V, then constant voltage. Discharge: 2 A constant current
+until 2.7 / 2.5 / 2.2 / 2.5 V. The data structure is explained in [`docs/data_structure.md`](docs/data_structure.md).
+
+**Source used:** the official NASA download (`https://phm-datasets.s3.amazonaws.com/NASA/5.+Battery+Data+Set.zip`,
+linked from the [NASA PCoE data set repository](https://www.nasa.gov/intelligent-systems-division/discovery-and-systems-health/pcoe/pcoe-data-set-repository/))
+returned *403 Access Denied* in December 2026. `scripts/download_data.sh` tries it first and then falls back to a GitHub
+mirror of the original files ([XiuzeZhou/RUL](https://github.com/XiuzeZhou/RUL), `datasets/NASA/`).
+The mirrored files are the original MATLAB files created by NASA in October 2008.
+
+| battery | discharge cycles | first SOH | last SOH | end of life (< 1.4 Ah) at cycle |
+|---|---|---|---|---|
+| B0005 | 168 | 92.8 % | 66.3 % | 125 |
+| B0006 | 168 | 101.8 % | 59.3 % | 109 |
+| B0007 | 168 | 94.6 % | 71.6 % | never reached |
+| B0018 | 132 | 92.8 % | 67.1 % | 97 |
+
+![Capacity fade](reports/figures/capacity_fade.png)
+
+</details>
 
 ## How to run
 
@@ -251,24 +280,6 @@ python -m src.export_runs      # step 8: MLflow runs -> reports/mlflow_runs.csv
 
 mlflow ui --backend-store-uri sqlite:///mlflow.db   # open http://127.0.0.1:5000
 ```
-
-## Limitations
-
-- **Only 4 batteries** (3 for RUL). Leave-one-battery-out means training on 2–3 batteries, so every score has
-  large uncertainty, and the models cannot learn much about battery-to-battery differences.
-- **Lab conditions:** constant 24 °C, constant 2 A discharge, full charge every cycle. Real EV use has varying
-  temperature, current and depth of discharge, so these models will not transfer directly.
-- **Same cell type** and the same test rig; the per-battery cut-off voltages (2.7 / 2.5 / 2.2 / 2.5 V) are the main
-  difference between batteries.
-- **B0007 is right-censored for RUL:** it never reached 1.4 Ah, so it is left out of the RUL models.
-- **SOH is "easy" here:** at constant current, capacity ≈ current × discharge time, so discharge duration is almost a
-  direct measurement of SOH, and a simple formula does as well as the models. In real life a full discharge is rarely available.
-- **Tree models cannot extrapolate:** RUL is under-estimated for a battery that lives longer than the training
-  batteries, and SOH below the training range (B0006 < 60 %) is over-estimated.
-- **Raw quantile intervals are badly calibrated** (29 % instead of 80 % coverage). Conformal calibration fixes the
-  average (79.9 %), but per battery coverage still ranges from 58 % to 100 %, and the band becomes ~40 cycles wide.
-- **Capacity regeneration** after rest periods makes the curves jumpy, which affects RUL labels and anomaly flags.
-- The data comes from a GitHub mirror because the official NASA link was unavailable.
 
 ## Acknowledgements
 
